@@ -322,6 +322,9 @@ async def settings() -> Union[Response, str]:
                 fn_40, fn_160 = await save_picture(settings_form.profile_pic.data)
             except Exception as e:
                 logger.error(f"Error saving profile picture:\n{e.__class__.__name__}: {str(e)}")
+                await flash(
+                    "Profile picture upload is unavailable on this deployment.", "danger"
+                )
 
         if isinstance(settings_form, NonStudentSettingsForm):
             current_user.username = settings_form.username.data

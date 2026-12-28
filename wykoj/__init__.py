@@ -4,13 +4,13 @@ from datetime import timedelta
 
 # quart_flask_patch required for flask-wtf
 import quart_flask_patch
-import ujson as json
 from flask_bcrypt import Bcrypt
 from quart import Quart, g, request
 from quart_auth import QuartAuth
 from quart_rate_limiter import RateLimit, RateLimiter
 from tortoise.contrib.quart import register_tortoise
 
+from wykoj.config import load_config
 from wykoj.tortoise_config import TORTOISE_CONFIG
 from wykoj.version import __version__
 
@@ -30,8 +30,9 @@ rate_limiter = RateLimiter(default_limits=[RateLimit(150, timedelta(seconds=60))
 
 def create_app() -> Quart:
     app = Quart(__name__, static_url_path="/static")
-    app.config.from_file("../config.json", json.load)  # ujson
-    app.config["JUDGE_HOST"] = app.config["JUDGE_HOST"].rstrip("/")
+    # Configuration comes from environment variables (serverless friendly)
+    # with config.json as the local/Docker fallback.
+    app.config.update(load_config())
 
     app.config["TRAP_HTTP_EXCEPTIONS"] = True  # To set custom page for all HTTP exceptions
     app.config["JSON_SORT_KEYS"] = False
@@ -39,7 +40,7 @@ def create_app() -> Quart:
 
     app.config["QUART_AUTH_COOKIE_SAMESITE"] = "Lax"
     app.config["QUART_AUTH_DURATION"] = 7 * 24 * 60 * 60  # 1 week
-    
+
     # When running locally, browser will drop QUART_AUTH_COOKIE if `QUART_AUTH_COOKIE_SECURE` is set to True,
     # Issue: Login will silently fail
     app.config["QUART_AUTH_COOKIE_SECURE"] = not app.config.get("DEBUG_FLAG", False)

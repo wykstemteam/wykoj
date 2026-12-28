@@ -1,0 +1,8 @@
+.venv
+.venv312
+.git
+**/__pycache__
+*.pyc
+*.log
+node_modules
+test_cases

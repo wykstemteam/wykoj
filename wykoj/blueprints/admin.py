@@ -218,8 +218,11 @@ async def user_page(username: str) -> Union[Response, str]:
         if user_form.profile_pic.data:
             try:
                 fn_40, fn_160 = await save_picture(user_form.profile_pic.data)
-            except Exception:
-                pass
+            except Exception as e:
+                await flash(
+                    f"Profile picture upload is unavailable on this deployment ({e}).",
+                    "danger",
+                )
         old_fn_40, old_fn_160 = user.img_40, user.img_160
 
         user.username = user_form.username.data

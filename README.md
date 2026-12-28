@@ -45,6 +45,55 @@ Outside this repo you also need:
 provide the runtime yourself: Python 3.10 (3.13+ is incompatible), a MySQL 8.0
 server, and `sass` from npm to compile the stylesheet.
 
+## Deploying on Vercel (serverless)
+
+The app can be imported into Vercel as-is. `app.py` exports the Quart ASGI
+application; Vercel's generic Python preset (detected from `pyproject.toml` /
+`requirements.txt`) routes every request to it, and `.python-version` pins
+Python 3.12.
+
+1. Import `wyk-maths-team/wykoj` in Vercel (framework preset **Python**,
+   root directory = repository root).
+2. Set environment variables for Production and Preview:
+
+| Variable | Required | Meaning |
+| --- | --- | --- |
+| `SECRET_KEY` | yes | same value as the judge backend's `SECRET_KEY`; signs auth cookies |
+| `DB_URI` | yes | reachable database URL: `mysql://user:pass@host:3306/wykojdb` or `postgres://user:pass@host:5432/wykojdb` |
+| `JUDGE_HOST` | yes | judge origin without trailing slash, e.g. `https://wykoj-judge.vercel.app` |
+| `TEST_CASES_GITHUB` | yes on Vercel | test-cases repository, e.g. `https://github.com/wykstemteam/wykoj-test-cases` |
+| `GITHUB_TOKEN` | for private repos | fine-grained token with read access to the test-cases repository |
+| `TEST_CASES_REF` | no | branch/tag/commit; default branch when empty |
+| `TEST_CASES_REFRESH_SECONDS` | no | cached directory-listing lifetime, default `300` |
+
+3. Create the schema once against the same database (locally, with the same
+   `DB_URI` set): `python init_db.py`. It also creates the default sidebar and
+   an `admin` / `adminadmin` account — log in and change the password. An
+   existing database restored from a dump needs nothing.
+4. In the judge project set `FRONTEND_URL` to this deployment's origin, the
+   same `SECRET_KEY`, and `TEST_CASES_GITHUB` / `GITHUB_TOKEN` to the same
+   values. Point the test-cases repo's push webhook at
+   `<frontend>/github/push` if updates should propagate immediately.
+
+Serverless differences:
+
+* **Test cases** are not checked out (the test-cases repository is several GB
+  and Vercel has no git/submodules). `wykoj/api/test_cases.py` lists
+  `test_cases/<task_id>/` through the GitHub contents API and downloads only
+  the files a page needs (`config.json`, grader, samples, `1.1.in/out`,
+  packages), caching them in the OS temp directory. `/github/push` invalidates
+  that cache on the serving instance and asks the judge to refresh too.
+* `wykoj/static/style.min.css` is committed (built with
+  `sass wykoj/scss/style.scss wykoj/static/style.min.css --style=compressed --no-source-map`;
+  the Docker build still rebuilds it).
+* Long-running background loops are disabled; the judge status is refreshed
+  lazily on task pages.
+* The filesystem is read-only: profile picture uploads are declined with a
+  message (default avatars are used).
+* The function runs up to 300 s (`vercel.json`). The frontend waits for the
+  judge's inline verdict (up to 280 s); the judge's `JUDGE_MAX_SECONDS`
+  (default 210) stays below that.
+
 ## Setup
 Required either way. Afterwards follow [Installation](#installation) below, or
 [Manual installation](#manual-installation) if you are not using Docker.

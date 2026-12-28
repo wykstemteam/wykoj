@@ -1,3 +1,36 @@
+[project]
+name = "wykoj"
+version = "2.5.1"
+description = "WYK Online Judge (Quart frontend)"
+requires-python = ">=3.12"
+dependencies = [
+    "aerich==0.6.3",
+    "aiocache==0.11.1",
+    "aiofiles==0.8.0",
+    "aiohttp==3.12.15",
+    "aiohttp-retry==2.4.6",
+    "beautifulsoup4==4.11.1",
+    "chess==1.9.2",
+    "cryptography>=42.0.0",
+    "flask-bcrypt==1.0.1",
+    "flask-wtf==1.2.2",
+    "jinja2==3.1.2",
+    "Pillow==11.3.0",
+    "pytz==2022.1",
+    "quart==0.20.0",
+    "Quart-Auth==0.11.0",
+    "Quart-Rate-Limiter==0.7.0",
+    "tortoise-orm[aiomysql,asyncpg]==0.19.1",
+    "ujson==5.10.0",
+    "werkzeug==3.1.3",
+    "WTForms==3.0.1",
+    "quart-flask-patch==0.3.0",
+    "uvicorn==0.34.2",
+]
+
+[tool.vercel]
+entrypoint = "app:app"
+
 [tool.yapf]
 column_limit = 100
 dedent_closing_brackets = true

@@ -1,10 +1,13 @@
 **/__pycache__/
 
+.venv/
+.venv312/
+.vercel/
+
 node_modules/
 package.json
 package-lock.json
 
-wykoj/static/style.min.css*
 wykoj/static/profile_pics/*
 !wykoj/static/profile_pics/default_*.png
 config.json

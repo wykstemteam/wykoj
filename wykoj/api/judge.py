@@ -1,4 +1,5 @@
 import logging
+import time
 
 from aiohttp import ClientTimeout
 from quart import current_app
@@ -14,13 +15,23 @@ logger = logging.getLogger(__name__)
 class JudgeAPI:
     """Wrapper for WYKOJ Judge Server API."""
     _is_online = False
+    _last_status_check = 0.0
 
     @staticmethod
     def is_online() -> bool:
         return JudgeAPI._is_online
 
     @staticmethod
+    async def ensure_status(ttl: float = 30.0) -> bool:
+        """Return the judge status, refreshing it if it is older than ttl."""
+        now = time.monotonic()
+        if JudgeAPI._last_status_check == 0.0 or now - JudgeAPI._last_status_check > ttl:
+            await JudgeAPI.update_status()
+        return JudgeAPI._is_online
+
+    @staticmethod
     async def update_status() -> None:
+        JudgeAPI._last_status_check = time.monotonic()
         try:
             resp = await current_app.session.get(
                 current_app.config["JUDGE_HOST"] + "/ping", timeout=ClientTimeout(total=5)
@@ -38,7 +49,8 @@ class JudgeAPI:
         try:
             resp = await current_app.session.post(
                 current_app.config["JUDGE_HOST"] + "/pull_test_cases",
-                headers={"X-Auth-Token": current_app.secret_key}
+                headers={"X-Auth-Token": current_app.secret_key},
+                timeout=ClientTimeout(total=60)
             )
             data = await resp.json()
             assert data["success"] is True, "SECRET_KEY does not match backend"
@@ -79,7 +91,10 @@ class JudgeAPI:
             await current_app.session.post(
                 current_app.config["JUDGE_HOST"] + "/judge",
                 json=body,
-                headers={"X-Auth-Token": current_app.secret_key}
+                headers={"X-Auth-Token": current_app.secret_key},
+                # The judge may work inline (serverless): wait for the verdict
+                # instead of timing out after the session's default 5 s.
+                timeout=ClientTimeout(total=280)
             )
         except Exception as e:
             logger.error(
