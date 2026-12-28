@@ -134,7 +134,9 @@ async def tasks(task_type: Optional[str] = None) -> str:
         ]
     else:
         solved_tasks = []
-    attempt_counts = await Submission.filter(task__is_public=True).annotate(
+    # Filter by the public task ids instead of joining Task: the join makes
+    # `task_id` ambiguous on PostgreSQL (submission.task_id vs task.task_id).
+    attempt_counts = await Submission.filter(task_id__in=[task.id for task in all_tasks]).annotate(
         count=Count("author_id", distinct=True)
     ).group_by("task_id").values("task_id", "count")
     attempts = {row["task_id"]: row["count"] for row in attempt_counts}
