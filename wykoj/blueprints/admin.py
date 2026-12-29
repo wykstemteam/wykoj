@@ -167,14 +167,20 @@ async def task_test_cases(task_id: str) -> str:
     for entry in entries:
         entry["editable"] = False
         entry["content"] = ""
+    sem = asyncio.Semaphore(8)
+
+    async def _fill(entry: dict) -> None:
         name = entry["name"]
         if name.endswith("/") or entry["size"] > TEST_CASE_EDIT_MAX_BYTES:
-            continue
-        try:
-            entry["content"] = await read_task_file(task.task_id, name)
-            entry["editable"] = True
-        except FileNotFoundError:
-            pass
+            return
+        async with sem:
+            try:
+                entry["content"] = await read_task_file(task.task_id, name)
+                entry["editable"] = True
+            except FileNotFoundError:
+                pass
+
+    await asyncio.gather(*(_fill(entry) for entry in entries))
     return await render_template(
         "admin/task_testcases.html",
         title=f"{task.task_id} - Test Cases",
@@ -196,18 +202,25 @@ async def save_task_test_cases(task_id: str) -> Response:
     message = form.get("message", "")
 
     changes = {}
-    for key, value in form.items():
-        if not key.startswith("content::"):
-            continue
-        name = key[len("content::"):]
+    content_fields = {
+        key[len("content::"):]: value
+        for key, value in form.items()
+        if key.startswith("content::")
+    }
+    sem = asyncio.Semaphore(8)
+
+    async def _diff(name: str, value: str) -> None:
         text = value.replace("\r\n", "\n")
-        try:
-            current = await read_task_file(task.task_id, name)
-        except FileNotFoundError:
-            current = None
+        async with sem:
+            try:
+                current = await read_task_file(task.task_id, name)
+            except FileNotFoundError:
+                current = None
         if current is not None and current.replace("\r\n", "\n") == text:
-            continue
+            return
         changes[name] = text
+
+    await asyncio.gather(*(_diff(name, value) for name, value in content_fields.items()))
 
     files = await request.files
     for field_name in files:
@@ -215,7 +228,7 @@ async def save_task_test_cases(task_id: str) -> Response:
             filename = (storage.filename or "").replace("\\", "/").rsplit("/", 1)[-1]
             if not filename:
                 continue
-            data = await storage.read()
+            data = storage.read()
             if data is not None:
                 changes[filename] = data
 
