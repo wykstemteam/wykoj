@@ -14,15 +14,24 @@ from wykoj.config import load_config
 from wykoj.tortoise_config import TORTOISE_CONFIG
 from wykoj.version import __version__
 
+import hashlib as _hashlib
 from pathlib import Path as _Path
 
 
 def _compute_asset_version() -> str:
-    """Cache-busting token for static assets (changes when a file changes)."""
+    """Cache-busting token for static assets (changes when a file changes).
+
+    Vercel normalises file mtimes in deployments, so hash the JS/CSS content
+    instead of using mtimes.
+    """
     try:
         root = _Path(__file__).resolve().parent / "static"
-        newest = max(p.stat().st_mtime for p in root.rglob("*") if p.is_file())
-        return str(int(newest))
+        digest = _hashlib.sha1()
+        for path in sorted(root.rglob("*")):
+            if path.is_file() and path.suffix in (".js", ".css"):
+                digest.update(str(path.relative_to(root)).encode("utf-8"))
+                digest.update(path.read_bytes())
+        return digest.hexdigest()[:10]
     except Exception:
         return __version__
 
