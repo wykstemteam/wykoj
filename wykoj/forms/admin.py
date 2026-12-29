@@ -51,8 +51,8 @@ class TaskForm(Form):
     )
     memory_limit = IntegerField(
         "Memory Limit (MB)",
-        validators=[DataRequired(), NumberRange(min=1, max=256)],
-        widget=NumberInput(step=1, min=1, max=256)
+        validators=[DataRequired(), NumberRange(min=1, max=512)],
+        widget=NumberInput(step=1, min=1, max=512)
     )
     submit = SubmitField("Save")
 
