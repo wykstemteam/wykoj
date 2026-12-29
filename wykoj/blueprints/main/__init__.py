@@ -260,7 +260,7 @@ async def submission_events(submission_id: int) -> Response:
                 break
             if time.monotonic() > deadline:
                 break
-            await asyncio.sleep(0.35)
+            await asyncio.sleep(0.15)
 
     return Response(
         stream(), mimetype="text/event-stream",
