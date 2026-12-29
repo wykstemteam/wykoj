@@ -1,4 +1,5 @@
 import asyncio
+import re
 from typing import List, Union
 
 from pytz import utc
@@ -181,11 +182,37 @@ async def task_test_cases(task_id: str) -> str:
                 pass
 
     await asyncio.gather(*(_fill(entry) for entry in entries))
+
+    # Group N.M.in / N.M.out / N.M.txt as one test case (accordion per case).
+    suffix_rank = {"in": 0, "out": 1, "txt": 2}
+    buckets = {}
+    other_files = []
+    for entry in entries:
+        match = re.match(r"^(\d+)\.(\d+)\.(in|out|txt)$", entry["name"])
+        if match:
+            buckets.setdefault((int(match.group(1)), int(match.group(2))), []).append(entry)
+        else:
+            other_files.append(entry)
+    case_groups = []
+    for key in sorted(buckets):
+        case_files = sorted(
+            buckets[key], key=lambda e: suffix_rank.get(e["name"].rsplit(".", 1)[-1], 9)
+        )
+        summary = " · ".join(
+            f"{f['name'].rsplit('.', 1)[-1]} {f['size']} B" for f in case_files
+        )
+        case_groups.append({
+            "key": f"{key[0]}.{key[1]}",
+            "files": case_files,
+            "summary": summary,
+        })
     return await render_template(
         "admin/task_testcases.html",
         title=f"{task.task_id} - Test Cases",
         task=task,
         files=entries,
+        case_groups=case_groups,
+        other_files=other_files,
         max_edit_bytes=TEST_CASE_EDIT_MAX_BYTES,
     )
 
@@ -207,9 +234,14 @@ async def save_task_test_cases(task_id: str) -> Response:
         for key, value in form.items()
         if key.startswith("content::")
     }
+    deletions = {
+        key[len("delete::"):] for key in form if key.startswith("delete::")
+    }
     sem = asyncio.Semaphore(8)
 
     async def _diff(name: str, value: str) -> None:
+        if name in deletions:
+            return
         text = value.replace("\r\n", "\n")
         async with sem:
             try:
@@ -232,30 +264,39 @@ async def save_task_test_cases(task_id: str) -> Response:
             if data is not None:
                 changes[filename] = data
 
-    if not changes:
+    if not changes and not deletions:
         await flash("No changes to save.", "warning")
         return redirect(url_for("admin.task_test_cases", task_id=task.task_id))
 
     try:
-        result = await save_test_case_changes(task.task_id, changes, target, message)
+        result = await save_test_case_changes(
+            task.task_id, changes, target, message, deletions=deletions
+        )
     except Exception as exc:
         await flash(f"Could not save test cases: {exc.__class__.__name__}: {exc}", "danger")
         return redirect(url_for("admin.task_test_cases", task_id=task.task_id))
 
     written = ", ".join(result.get("written", [])) or "-"
+    deleted = ", ".join(result.get("deleted", [])) or "-"
     if result.get("mode") == "commit":
         await flash(
-            f"Committed {len(result.get('written', []))} file(s) ({written}) to "
+            f"Committed {len(result.get('written', []))} file(s) ({written}), "
+            f"deleted {len(result.get('deleted', []))} ({deleted}) to "
             f"{result.get('branch')} ({str(result.get('sha', ''))[:10]}).",
             "success",
         )
     elif result.get("mode") == "temp":
         await flash(
-            f"Saved {len(result.get('written', []))} file(s) to the temp workspace: {written}",
+            f"Saved {len(result.get('written', []))} file(s) to the temp workspace: {written}; "
+            f"deleted {len(result.get('deleted', []))}: {deleted}",
             "success",
         )
     else:
-        await flash(f"Saved {len(result.get('written', []))} file(s) to disk: {written}", "success")
+        await flash(
+            f"Saved {len(result.get('written', []))} file(s) to disk: {written}; "
+            f"deleted {len(result.get('deleted', []))}: {deleted}",
+            "success",
+        )
     return redirect(url_for("admin.task_test_cases", task_id=task.task_id))
 
 

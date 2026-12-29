@@ -38,6 +38,7 @@ logger = logging.getLogger(__name__)
 GITHUB_API = "https://api.github.com"
 _LISTING_FILE = "_listing.json"
 _OVERRIDE_ROOT = "wykoj-test-case-overrides"
+_TOMBSTONES = "_deleted.json"
 
 _generation = 0
 _locks: Dict[str, asyncio.Lock] = {}
@@ -119,7 +120,28 @@ def _override_names(task_id: str) -> Set[str]:
     directory = _override_dir(task_id)
     if not directory.is_dir():
         return set()
-    return {p.name for p in directory.iterdir() if p.is_file()}
+    return {p.name for p in directory.iterdir() if p.is_file() and p.name != _TOMBSTONES}
+
+
+def _read_tombstones(task_id: str) -> Set[str]:
+    path = _override_dir(task_id) / _TOMBSTONES
+    try:
+        data = std_json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return set()
+    return set(data) if isinstance(data, list) else set()
+
+
+def _write_tombstones(task_id: str, names: Set[str]) -> None:
+    path = _override_dir(task_id) / _TOMBSTONES
+    if not names:
+        try:
+            path.unlink()
+        except OSError:
+            pass
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(std_json.dumps(sorted(names)), encoding="utf-8")
 
 
 def _ref() -> str:
@@ -239,19 +261,20 @@ async def _remote_listing(task_id: str) -> Optional[dict]:
 
 async def list_task_files(task_id: str) -> Set[str]:
     """Names of the files in a task's test-case directory."""
+    deleted = _read_tombstones(task_id)
     local = _local_task_dir(task_id)
     if local is not None:
         names = {p.name for p in local.iterdir() if p.is_file()}
         if (local / "package").is_dir():
             names.add("package/")
-        return names | _override_names(task_id)
+        return (names - deleted) | (_override_names(task_id) - deleted)
     meta = await _remote_listing(task_id)
     if meta is None:
-        return _override_names(task_id)
+        return _override_names(task_id) - deleted
     names = set(meta.get("files", {}).keys())
     if "package" in meta.get("dirs", []):
         names.add("package/")
-    return names | _override_names(task_id)
+    return (names - deleted) | (_override_names(task_id) - deleted)
 
 
 async def _remote_read(task_id: str, name: str, entry: dict) -> str:
@@ -287,6 +310,8 @@ async def read_task_file(task_id: str, name: str) -> str:
     """Read one file of a task's test-case directory."""
     _check_task_id(task_id)
     if not name or name in (".", "..") or "/" in name or "\\" in name:
+        raise FileNotFoundError(name)
+    if name in _read_tombstones(task_id):
         raise FileNotFoundError(name)
     override = _override_dir(task_id) / name
     if override.is_file():
@@ -336,6 +361,8 @@ async def list_task_file_info(task_id: str) -> List[dict]:
             "size": path.stat().st_size,
             "overridden": True,
         }
+    for name in _read_tombstones(task_id):
+        info.pop(name, None)
     return [info[name] for name in sorted(info)]
 
 
@@ -348,8 +375,9 @@ def clear_task_test_case_overrides(task_id: str) -> int:
     removed = 0
     for path in directory.iterdir():
         if path.is_file():
+            if path.name != _TOMBSTONES:
+                removed += 1
             path.unlink()
-            removed += 1
     try:
         directory.rmdir()
     except OSError:
@@ -358,7 +386,8 @@ def clear_task_test_case_overrides(task_id: str) -> int:
 
 
 async def _commit_github(
-    task_id: str, changes: Dict[str, Union[str, bytes]], message: str
+    task_id: str, changes: Dict[str, Union[str, bytes]], message: str,
+    deletions: Optional[Set[str]] = None,
 ) -> dict:
     """Commit changed files into the test-cases repo in one atomic commit.
 
@@ -395,6 +424,13 @@ async def _commit_github(
     )
     base_tree = (await resp.json())["tree"]["sha"]
     entries = []
+    for name in sorted(deletions or ()):
+        entries.append({
+            "path": f"{task_id}/{name}",
+            "mode": "100644",
+            "type": "blob",
+            "sha": None,
+        })
     for name, content in changes.items():
         data = content.encode("utf-8") if isinstance(content, str) else bytes(content)
         resp = await session.post(
@@ -438,6 +474,7 @@ async def save_test_case_changes(
     changes: Dict[str, Union[str, bytes]],
     target: str = "temp",
     message: str = "",
+    deletions: Optional[Set[str]] = None,
 ) -> dict:
     """Write edited test-case files to the temp workspace or commit them.
 
@@ -450,11 +487,21 @@ async def save_test_case_changes(
     for name, content in changes.items():
         if not _valid_case_name(name):
             raise ValueError(f"invalid test case file name: {name!r}")
+        if name in (deletions or ()):
+            continue
         cleaned[name] = content
-    if not cleaned:
-        return {"mode": target, "written": []}
+    rem = set(deletions or ())
+    for name in rem:
+        if not _valid_case_name(name):
+            raise ValueError(f"invalid test case file name: {name!r}")
+    if not cleaned and not rem:
+        return {"mode": target, "written": [], "deleted": []}
     local = _local_task_dir(task_id)
     if local is not None:
+        for name in rem:
+            path = local / name
+            if path.is_file():
+                path.unlink()
         for name, content in cleaned.items():
             path = local / name
             if isinstance(content, str):
@@ -462,27 +509,39 @@ async def save_test_case_changes(
             else:
                 path.write_bytes(bytes(content))
         invalidate_caches()
-        return {"mode": "local", "written": sorted(cleaned)}
+        return {"mode": "local", "written": sorted(cleaned), "deleted": sorted(rem)}
     if target == "commit":
         result = await _commit_github(
-            task_id, cleaned, message.strip() or f"Update test cases for {task_id}"
+            task_id, cleaned, message.strip() or f"Update test cases for {task_id}",
+            deletions=rem,
         )
-        for name in cleaned:
+        for name in set(cleaned) | rem:
             path = _override_dir(task_id) / name
             if path.is_file():
                 path.unlink()
+        if rem:
+            tombstones = _read_tombstones(task_id) - rem
+            _write_tombstones(task_id, tombstones)
         invalidate_caches()
-        return {"mode": "commit", "written": sorted(cleaned), **result}
+        return {"mode": "commit", "written": sorted(cleaned), "deleted": sorted(rem), **result}
     directory = _override_dir(task_id)
     directory.mkdir(parents=True, exist_ok=True)
+    tombstones = _read_tombstones(task_id)
+    for name in rem:
+        path = directory / name
+        if path.is_file():
+            path.unlink()
+        tombstones.add(name)
     for name, content in cleaned.items():
+        tombstones.discard(name)
         path = directory / name
         if isinstance(content, str):
             path.write_text(content, encoding="utf-8")
         else:
             path.write_bytes(bytes(content))
+    _write_tombstones(task_id, tombstones)
     invalidate_caches()
-    return {"mode": "temp", "written": sorted(cleaned)}
+    return {"mode": "temp", "written": sorted(cleaned), "deleted": sorted(rem)}
 
 
 def _zip_folder(path: Path) -> bytes:
