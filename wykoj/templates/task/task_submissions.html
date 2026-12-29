@@ -2,10 +2,6 @@
 
 {% extends "task/task_layout.html" %}
 
-{% block task_title %}
-    <a href="{{ url_for('main.task.task_page', task_id=task.task_id) }}">{{ task.title }}</a>
-{% endblock %}
-
 {% block task_content %}
 <div class="row">
     <div class="col">
