@@ -10,19 +10,47 @@ $(() => {
         const progressBar = document.getElementById("judge-progress-bar");
         const progressText = document.getElementById("judge-progress-text");
 
+        // Smooth animation state: the displayed count eases toward the real one,
+        // and the bar creeps forward slowly when no updates arrive for a while.
+        const anim = {
+            done: 0, total: 0, hasData: false, lastDataAt: 0,
+            shownPct: 0, shownDone: 0,
+        };
+
         const applyProgress = (progress) => {
             if (!progress) return;
-            const done = Number(progress.done) || 0;
-            const total = Number(progress.total) || 0;
-            const stage = progress.stage || "judging";
-            if (total > 0) {
-                const pct = Math.max(0, Math.min(100, Math.round((done / total) * 100)));
-                if (progressBar) progressBar.style.width = `${pct}%`;
-                if (progressText) progressText.textContent = `${stage}: ${done}/${total} test cases`;
-            } else if (progressText) {
-                progressText.textContent = `${stage}: ${done} test case(s)`;
-            }
+            anim.done = Number(progress.done) || 0;
+            anim.total = Number(progress.total) || 0;
+            anim.hasData = true;
+            anim.lastDataAt = performance.now();
         };
+
+        const tick = (now) => {
+            if (anim.hasData) {
+                // Ease the displayed test-case count toward the real value.
+                anim.shownDone += (anim.done - anim.shownDone) * 0.15;
+                if (Math.abs(anim.done - anim.shownDone) < 0.01) anim.shownDone = anim.done;
+
+                let pct = anim.total > 0
+                    ? (anim.shownDone / anim.total) * 100
+                    : anim.shownPct;
+
+                // No update for a while: creep slowly so the bar still moves.
+                if (now - anim.lastDataAt > 700) {
+                    pct = Math.min(95, Math.max(pct, anim.shownPct) + 0.04);
+                }
+                anim.shownPct = pct;
+
+                if (progressBar) progressBar.style.width = `${pct.toFixed(2)}%`;
+                if (progressText) {
+                    progressText.textContent = anim.total > 0
+                        ? `Judging: ${Math.round(anim.shownDone)} / ${anim.total} test cases`
+                        : `Judging: ${Math.round(anim.shownDone)} test case(s)`;
+                }
+            }
+            requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
 
         const startPolling = () => {
             async function updateVerdict() {
