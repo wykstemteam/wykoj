@@ -1,5 +1,7 @@
 import asyncio
+import json
 import logging
+import time
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta
 from itertools import groupby
@@ -216,6 +218,53 @@ async def submission_page(submission_id: int) -> str:
         config=await TestCaseAPI.get_config(submission.task.task_id),
         show_source_code=show_source_code,
         neko_url=neko_url
+    )
+
+
+@main.route("/submission/<int:submission_id>/events")
+async def submission_events(submission_id: int) -> Response:
+    """SSE stream: judging progress and verdict for one submission."""
+    submission = await Submission.filter(
+        id=submission_id
+    ).prefetch_related("task", "author").first()
+    if not submission:
+        abort(404)
+    contest = await get_running_contest()
+    if not (
+        current_user.is_admin or submission.task.is_public
+        and not (contest and await contest.is_contestant(current_user))
+        or contest and contest.status == ContestStatus.ONGOING and submission.task in contest.tasks
+        and await contest.is_contestant(current_user) and submission.author.id == current_user.id
+    ):
+        abort(404)
+
+    async def stream():
+        last = None
+        deadline = time.monotonic() + 120.0
+        while True:
+            row = await Submission.filter(id=submission_id).only(
+                "verdict", "judge_progress"
+            ).first()
+            if row is None:
+                break
+            try:
+                progress = json.loads(row.judge_progress) if row.judge_progress else None
+            except ValueError:
+                progress = None
+            payload = {"verdict": row.verdict, "progress": progress}
+            text = "data: " + json.dumps(payload) + "\n\n"
+            if text != last:
+                last = text
+                yield text
+            if row.verdict != "pe":
+                break
+            if time.monotonic() > deadline:
+                break
+            await asyncio.sleep(0.35)
+
+    return Response(
+        stream(), mimetype="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
 
 

@@ -5,22 +5,63 @@ import { reloadPage } from "./utils.js";
 $(() => {
     const submissionID = (location.pathname.match(/\/submission\/(\d+)/) || [])[1];
 
-    // Poll the verdict while the submission is still pending.
+    // Live judging progress over Server-Sent Events (polling fallback).
     if (submissionID && $("#result").text() === "Pending") {
-        async function updateVerdict() {
-            let resp = await fetch(`/api/submission/${submissionID}`);
-            let data = await resp.json();
-            if (data.verdict !== "pe") {
-                reloadPage();
-                return;
+        const progressBar = document.getElementById("judge-progress-bar");
+        const progressText = document.getElementById("judge-progress-text");
+
+        const applyProgress = (progress) => {
+            if (!progress) return;
+            const done = Number(progress.done) || 0;
+            const total = Number(progress.total) || 0;
+            const stage = progress.stage || "judging";
+            if (total > 0) {
+                const pct = Math.max(0, Math.min(100, Math.round((done / total) * 100)));
+                if (progressBar) progressBar.style.width = `${pct}%`;
+                if (progressText) progressText.textContent = `${stage}: ${done}/${total} test cases`;
+            } else if (progressText) {
+                progressText.textContent = `${stage}: ${done} test case(s)`;
             }
-            // Stop polling once the submission is more than 5 minutes old
-            if (Date.now() - data.timestamp * 1000 > 5 * 60 * 1000) {
-                return;
+        };
+
+        const startPolling = () => {
+            async function updateVerdict() {
+                let resp = await fetch(`/api/submission/${submissionID}`);
+                let data = await resp.json();
+                if (data.verdict !== "pe") {
+                    reloadPage();
+                    return;
+                }
+                // Stop polling once the submission is more than 5 minutes old
+                if (Date.now() - data.timestamp * 1000 > 5 * 60 * 1000) {
+                    return;
+                }
+                setTimeout(updateVerdict, 1000);
             }
             setTimeout(updateVerdict, 1000);
+        };
+
+        if (window.EventSource) {
+            const source = new EventSource(`/submission/${submissionID}/events`);
+            source.onmessage = (event) => {
+                try {
+                    const data = JSON.parse(event.data);
+                    applyProgress(data.progress);
+                    if (data.verdict && data.verdict !== "pe") {
+                        source.close();
+                        reloadPage();
+                    }
+                } catch (err) { /* ignore malformed event */ }
+            };
+            source.onerror = () => {
+                if (source.readyState === EventSource.CLOSED) {
+                    startPolling();
+                }
+            };
+            window.addEventListener("beforeunload", () => source.close());
+        } else {
+            startPolling();
         }
-        setTimeout(updateVerdict, 1000);
     }
 
     // Copy the whole source code to the clipboard.
