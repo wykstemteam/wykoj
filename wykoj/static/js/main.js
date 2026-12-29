@@ -3,12 +3,6 @@ import { renderMath, copyTextToClipboard } from "./utils.js";
 import "./mobilemenu.js";
 import "./search.js";
 
-const isTyping = (e) => {
-    const t = e.target || {};
-    const tag = (t.tagName || "").toUpperCase();
-    return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || !!t.isContentEditable;
-};
-
 $(() => {
     $(".render-math").each((i, e) => renderMath(e));
     $("[data-bs-toggle='tooltip']").tooltip();  // Enable tooltips globally
@@ -67,21 +61,6 @@ $(() => {
         toggleBackToTop();
         $backToTop.on("click", () => window.scrollTo({ top: 0, behavior: "smooth" }));
     }
-
-    // Ctrl/Cmd+Enter submits the form being filled in (e.g. the submit page).
-    document.addEventListener("keydown", (e) => {
-        if (e.key !== "Enter" || !(e.ctrlKey || e.metaKey)) return;
-        if (!isTyping(e)) return;
-        const form = e.target && e.target.form ? e.target.form : $("form")[0];
-        if (!form) return;
-        e.preventDefault();
-        const submitButton = form.querySelector('[type="submit"]');
-        if (submitButton) {
-            submitButton.click();
-        } else {
-            $(form).trigger("submit");
-        }
-    });
 
     // Code editors
     if (location.pathname.match(/\/task\/[\w\d]+\/submit$/) && $("#editor").length) {

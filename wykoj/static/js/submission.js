@@ -31,12 +31,14 @@ $(() => {
                 anim.shownDone += (anim.done - anim.shownDone) * 0.15;
                 if (Math.abs(anim.done - anim.shownDone) < 0.01) anim.shownDone = anim.done;
 
+                // Without a total (an older judge only sends a count, or no
+                // progress at all) keep the bar in its indeterminate state.
                 let pct = anim.total > 0
                     ? (anim.shownDone / anim.total) * 100
-                    : anim.shownPct;
+                    : 100;
 
                 // No update for a while: creep slowly so the bar still moves.
-                if (now - anim.lastDataAt > 700) {
+                if (anim.total > 0 && now - anim.lastDataAt > 700) {
                     pct = Math.min(95, Math.max(pct, anim.shownPct) + 0.04);
                 }
                 anim.shownPct = pct;
@@ -143,7 +145,7 @@ $(() => {
     };
     $("#download-source").on("click", downloadSource);
 
-    // Keyboard shortcuts: S = source code, R = results, C = copy source.
+    // Keyboard shortcuts: S = source code, C = copy source, D = download source.
     // Ignored while typing so they do not interfere with forms/editors.
     document.addEventListener("keydown", (e) => {
         if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -154,12 +156,6 @@ $(() => {
         const key = (e.key || "").toLowerCase();
         if (key === "s") {
             const target = document.getElementById("source-code");
-            if (target) {
-                e.preventDefault();
-                target.scrollIntoView({ behavior: "smooth", block: "start" });
-            }
-        } else if (key === "r") {
-            const target = document.getElementById("results");
             if (target) {
                 e.preventDefault();
                 target.scrollIntoView({ behavior: "smooth", block: "start" });
