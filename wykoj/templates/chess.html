@@ -19,8 +19,8 @@
 
         {# Load favicon, CSS (Bootstrap + custom) and PgnViewerJS #}
         <link rel="shortcut icon" type="image/x-icon" href="{{ url_for('static', filename='favicon.ico') }}">
-        <link rel="stylesheet" type="text/css" href="{{ url_for('static', filename='style.min.css') }}">
-        <script src="{{ url_for('static', filename='lib/pgnv.js') }}"></script>
+        <link rel="stylesheet" type="text/css" href="{{ url_for('static', filename='style.min.css', v=asset_version) }}">
+        <script src="{{ url_for('static', filename='lib/pgnv.js', v=asset_version) }}"></script>
 
         <title>{{ title }} - WYKOJ</title>
     </head>
@@ -104,6 +104,6 @@
         <script src="https://code.jquery.com/jquery-3.6.0.min.js"
             integrity="sha384-vtXRMe3mGCbOeY7l30aIg8H9p3GdeSe4IFlP6G8JMa7o7lXvnz3GFKzPxzJdPfGK" crossorigin="anonymous">
             </script>
-        <script src="{{ url_for('static', filename='js/main.js') }}" type="module"></script>
+        <script src="{{ url_for('static', filename='js/main.js', v=asset_version) }}" type="module"></script>
     </body>
 </html>

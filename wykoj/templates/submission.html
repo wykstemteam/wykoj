@@ -228,5 +228,5 @@
 {% endblock %}
 
 {% block scripts %}
-    <script src="{{ url_for('static', filename='js/submission.js') }}" type="module"></script>
+    <script src="{{ url_for('static', filename='js/submission.js', v=asset_version) }}" type="module"></script>
 {% endblock %}

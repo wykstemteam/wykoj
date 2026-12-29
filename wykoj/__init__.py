@@ -14,6 +14,21 @@ from wykoj.config import load_config
 from wykoj.tortoise_config import TORTOISE_CONFIG
 from wykoj.version import __version__
 
+from pathlib import Path as _Path
+
+
+def _compute_asset_version() -> str:
+    """Cache-busting token for static assets (changes when a file changes)."""
+    try:
+        root = _Path(__file__).resolve().parent / "static"
+        newest = max(p.stat().st_mtime for p in root.rglob("*") if p.is_file())
+        return str(int(newest))
+    except Exception:
+        return __version__
+
+
+ASSET_VERSION = _compute_asset_version()
+
 logging.basicConfig(level="INFO", format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
 
@@ -30,6 +45,10 @@ rate_limiter = RateLimiter(default_limits=[RateLimit(150, timedelta(seconds=60))
 
 def create_app() -> Quart:
     app = Quart(__name__, static_url_path="/static")
+
+    @app.context_processor
+    def _inject_asset_version():
+        return {"asset_version": ASSET_VERSION}
     # Configuration comes from environment variables (serverless friendly)
     # with config.json as the local/Docker fallback.
     app.config.update(load_config())

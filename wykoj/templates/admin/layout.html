@@ -6,7 +6,7 @@
 
         {# Load favicon, CSS (Bootstrap + custom), Font Awesome, Ace and KaTeX #}
         <link rel="shortcut icon" type="image/x-icon" href="{{ url_for('static', filename='favicon.ico') }}">
-        <link rel="stylesheet" type="text/css" href="{{ url_for('static', filename='style.min.css') }}">
+        <link rel="stylesheet" type="text/css" href="{{ url_for('static', filename='style.min.css', v=asset_version) }}">
         <link rel="stylesheet" href="https://use.fontawesome.com/releases/v5.15.3/css/all.css"
             integrity="sha384-SZXxX4whJ79/gErwcOYf+zWLeJdY/qpuqC4cAa9rOGUstPomtqpuNWT9wdPEn2fk" crossorigin="anonymous">
         <script src="https://cdnjs.cloudflare.com/ajax/libs/ace/1.6.0/ace.js" crossorigin="anonymous"></script>
@@ -80,6 +80,6 @@
         <script src="https://code.jquery.com/jquery-3.6.0.min.js"
             integrity="sha384-vtXRMe3mGCbOeY7l30aIg8H9p3GdeSe4IFlP6G8JMa7o7lXvnz3GFKzPxzJdPfGK" crossorigin="anonymous">
             </script>
-        <script src="{{ url_for('static', filename='js/main.js') }}" type="module"></script>
+        <script src="{{ url_for('static', filename='js/main.js', v=asset_version) }}" type="module"></script>
     </body>
 </html>
