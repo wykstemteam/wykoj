@@ -3,7 +3,13 @@ import { renderMath, copyTextToClipboard } from "./utils.js";
 import "./mobilemenu.js";
 import "./search.js";
 
-$(async () => {
+const isTyping = (e) => {
+    const t = e.target || {};
+    const tag = (t.tagName || "").toUpperCase();
+    return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || !!t.isContentEditable;
+};
+
+$(() => {
     $(".render-math").each((i, e) => renderMath(e));
     $("[data-bs-toggle='tooltip']").tooltip();  // Enable tooltips globally
 
@@ -53,8 +59,47 @@ $(async () => {
         });
     }
 
+    // Floating back-to-top button
+    const $backToTop = $("#back-to-top");
+    if ($backToTop.length) {
+        const toggleBackToTop = () => $backToTop.toggleClass("show", window.scrollY > 400);
+        $(window).on("scroll", toggleBackToTop);
+        toggleBackToTop();
+        $backToTop.on("click", () => window.scrollTo({ top: 0, behavior: "smooth" }));
+    }
+
+    // Ctrl/Cmd+Enter submits the form being filled in (e.g. the submit page).
+    document.addEventListener("keydown", (e) => {
+        if (e.key !== "Enter" || !(e.ctrlKey || e.metaKey)) return;
+        if (!isTyping(e)) return;
+        const form = e.target && e.target.form ? e.target.form : $("form")[0];
+        if (!form) return;
+        e.preventDefault();
+        const submitButton = form.querySelector('[type="submit"]');
+        if (submitButton) {
+            submitButton.click();
+        } else {
+            $(form).trigger("submit");
+        }
+    });
+
     // Code editors
     if (location.pathname.match(/\/task\/[\w\d]+\/submit$/) && $("#editor").length) {
+        const taskId = location.pathname.match(/\/task\/([\w\d]+)\/submit$/)[1];
+        const draftKey = `wykoj:draft:${taskId}`;
+        const langKey = `wykoj:language:${taskId}`;
+
+        // Remember the language last used for this task.
+        try {
+            const savedLang = localStorage.getItem(langKey);
+            if (savedLang) {
+                const $opt = $("#language option").filter((i, o) => $(o).text() === savedLang);
+                if ($opt.length) {
+                    $("#language").val($opt.val());
+                }
+            }
+        } catch (e) { /* localStorage unavailable */ }
+
         const language = $("#language > option:selected").text();
         const editor = createEditor("editor", aceLang[language], { minLines: 15, maxLines: 25 });
         bindToEditor(editor, $("#source_code"), null);
@@ -62,6 +107,52 @@ $(async () => {
         $("#language").change(() => {
             const language = $("#language > option:selected").text();
             editor.setOption("mode", `ace/mode/${aceLang[language]}`);
+            try { localStorage.setItem(langKey, language); } catch (e) { /* ignore */ }
+        });
+
+        // Restore an unsent draft (e.g. after an accidental reload/back).
+        try {
+            const raw = localStorage.getItem(draftKey);
+            if (raw && !$("#source_code").val()) {
+                const draft = JSON.parse(raw);
+                if (draft && draft.code) {
+                    editor.setValue(draft.code, -1);
+                    if (draft.language) {
+                        const $opt = $("#language option").filter((i, o) => $(o).text() === draft.language);
+                        if ($opt.length) {
+                            $("#language").val($opt.val());
+                            editor.setOption("mode", `ace/mode/${aceLang[draft.language]}`);
+                        }
+                    }
+                    $("#draft-notice").show();
+                }
+            }
+        } catch (e) { /* corrupt draft - ignore */ }
+
+        // Autosave the draft to localStorage while typing (debounced).
+        let draftTimer = null;
+        editor.session.on("change", () => {
+            clearTimeout(draftTimer);
+            draftTimer = setTimeout(() => {
+                try {
+                    localStorage.setItem(draftKey, JSON.stringify({
+                        code: editor.getValue(),
+                        language: $("#language > option:selected").text(),
+                        savedAt: Date.now()
+                    }));
+                } catch (e) { /* ignore */ }
+            }, 600);
+        });
+
+        // The draft is only kept until the form is submitted.
+        $(editor.container).closest("form").on("submit", () => {
+            try { localStorage.removeItem(draftKey); } catch (e) { /* ignore */ }
+        });
+
+        $("#discard-draft").on("click", () => {
+            editor.setValue("", -1);
+            $("#draft-notice").hide();
+            try { localStorage.removeItem(draftKey); } catch (e) { /* ignore */ }
         });
     } else if (location.pathname.match(/\/submission\/\d+$/) && $("#editor").length) {
         const language = $("#lang").text();

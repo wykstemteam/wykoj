@@ -50,11 +50,31 @@
                 <a class="btn btn-sm btn-outline-dark disabled">Score: {{ submission.score | f3dp }}</a>
             {% endif %}
         </div>
+        <div class="btn-group flex-wrap mb-2 me-1">
+            {% if show_source_code %}
+                <a id="skip-to-source" href="#source-code" class="btn btn-sm btn-outline-primary" title="Jump to the source code (press S)">
+                    <i class="fas fa-code me-1"></i>Skip to source code
+                </a>
+            {% endif %}
+            {% if submission.verdict not in ("pe", "ce", "se") %}
+                <a href="#results" class="btn btn-sm btn-outline-primary" title="Jump to the test results (press R)">
+                    <i class="fas fa-table me-1"></i>Skip to results
+                </a>
+            {% endif %}
+            {% if current_user.is_authenticated %}
+                <a href="{{ url_for('main.task.submit', task_id=submission.task.task_id) }}" class="btn btn-sm btn-outline-success" title="Submit a new solution to this task">
+                    <i class="fas fa-redo me-1"></i>Submit again
+                </a>
+            {% endif %}
+            <a href="{{ url_for('main.task.submissions_page', task_id=submission.task.task_id) }}" class="btn btn-sm btn-outline-secondary" title="All submissions to this task">
+                <i class="fas fa-list me-1"></i>All submissions
+            </a>
+        </div>
     </div>
 </div>
 {% if submission.verdict not in ("pe", "ce", "se") %}
     <div class="row">
-        <div class="col mb-3">
+        <div class="col mb-3 anchor-target" id="results">
             <div class="table-responsive">
                 <table class="table table-sm table-bordered table-hover text-nowrap w-auto">
                     <thead>
@@ -139,9 +159,15 @@
 {% if show_source_code %}
     <div class="row">
         <div class="col">
-            <h3>
+            <h3 id="source-code" class="anchor-target">
                 Source Code
                 (<span class="me-1">{{ language_logo(submission.language) }}</span><span id="lang">{{ submission.language }}</span>)
+                <button type="button" id="copy-source" class="btn btn-sm btn-outline-secondary ms-2" title="Copy the source code (press C)">
+                    <i class="far fa-copy me-1"></i>Copy
+                </button>
+                <button type="button" id="download-source" class="btn btn-sm btn-outline-secondary ms-1" title="Download the source code (press D)">
+                    <i class="fas fa-download me-1"></i>Download
+                </button>
             </h3>
             <div id="editor">{{ submission.source_code }}</div>
         </div>
