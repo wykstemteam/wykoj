@@ -1,0 +1,63 @@
+{% extends "admin/layout.html" %}
+
+{% block content %}
+<div class="row">
+    <div class="col border-bottom mb-2">
+        <h2 class="mb-0">
+            Test Cases — {{ task.task_id }} <small class="text-muted">{{ task.title }}</small>
+            <a class="btn btn-sm btn-outline-secondary ms-2" href="{{ url_for('admin.task_page', task_id=task.task_id) }}">Back to task</a>
+            <a class="btn btn-sm btn-outline-secondary ms-1" href="{{ url_for('main.task.task_page', task_id=task.task_id) }}">View task</a>
+        </h2>
+    </div>
+</div>
+
+{% if not files %}
+<div class="alert alert-info">No test cases found for this task yet. Upload files below to create them.</div>
+{% endif %}
+
+<form method="POST" action="{{ url_for('admin.save_task_test_cases', task_id=task.task_id) }}" enctype="multipart/form-data">
+    <div class="mb-2">
+        <small class="text-muted">
+            Edit the files below and/or upload replacements. <strong>Save to temp workspace</strong>
+            keeps the change local for testing; <strong>Commit to GitHub</strong> writes them
+            into the test-case repository in one commit.
+        </small>
+    </div>
+
+    {% for f in files %}
+    <div class="card mb-2">
+        <div class="card-header py-1 d-flex align-items-center">
+            <code class="me-2">{{ f.name }}</code>
+            <small class="text-muted me-2">{{ f.size }} B</small>
+            {% if f.overridden %}<span class="badge bg-warning text-dark">temp workspace</span>{% endif %}
+        </div>
+        <div class="card-body py-2">
+            {% if f.editable %}
+                <textarea class="form-control form-control-sm" name="content::{{ f.name }}" rows="4" spellcheck="false">
+{{ f.content }}</textarea>
+            {% else %}
+                <div class="text-muted">File too large to edit in the browser ({{ f.size }} bytes). Upload a replacement below if needed.</div>
+            {% endif %}
+        </div>
+    </div>
+    {% endfor %}
+
+    <div class="mb-2">
+        <label for="testcase-upload" class="form-label">Upload files (multiple; same name replaces)</label>
+        <input id="testcase-upload" class="form-control" type="file" name="upload" multiple>
+    </div>
+    <div class="mb-2">
+        <label for="commit-message" class="form-label">Commit message (for Commit to GitHub)</label>
+        <input id="commit-message" class="form-control" type="text" name="message"
+               placeholder="Update test cases for {{ task.task_id }}">
+    </div>
+    <div class="btn-group mb-2">
+        <button type="submit" name="target" value="temp" class="btn btn-outline-primary">Save to temp workspace</button>
+        <button type="submit" name="target" value="commit" class="btn btn-outline-success">Commit to GitHub</button>
+    </div>
+</form>
+
+<form method="POST" action="{{ url_for('admin.discard_task_test_cases', task_id=task.task_id) }}" class="mb-3">
+    <button type="submit" class="btn btn-sm btn-outline-danger">Discard temp workspace changes</button>
+</form>
+{% endblock %}

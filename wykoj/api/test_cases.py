@@ -10,6 +10,7 @@ temp directory.  Only the files a page actually needs are downloaded.
 from __future__ import annotations
 
 import asyncio
+import base64
 import json as std_json
 import logging
 import os
@@ -19,7 +20,7 @@ from dataclasses import dataclass
 from io import BytesIO
 from itertools import count
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple, Union
 from zipfile import ZIP_DEFLATED, ZipFile
 
 import aiofiles
@@ -36,6 +37,7 @@ logger = logging.getLogger(__name__)
 
 GITHUB_API = "https://api.github.com"
 _LISTING_FILE = "_listing.json"
+_OVERRIDE_ROOT = "wykoj-test-case-overrides"
 
 _generation = 0
 _locks: Dict[str, asyncio.Lock] = {}
@@ -102,6 +104,22 @@ def _github_repo() -> Optional[Tuple[str, str]]:
 def _cache_task_dir(task_id: str, owner: str, repo: str) -> Path:
     root = Path(tempfile.gettempdir()) / "wykoj-test-cases" / f"{owner}__{repo}"
     return root / task_id
+
+
+def _override_dir(task_id: str) -> Path:
+    """Temp workspace for edited test cases (before committing them)."""
+    return Path(tempfile.gettempdir()) / _OVERRIDE_ROOT / task_id
+
+
+def _valid_case_name(name: str) -> bool:
+    return bool(name) and name not in (".", "..") and "/" not in name and "\\" not in name
+
+
+def _override_names(task_id: str) -> Set[str]:
+    directory = _override_dir(task_id)
+    if not directory.is_dir():
+        return set()
+    return {p.name for p in directory.iterdir() if p.is_file()}
 
 
 def _ref() -> str:
@@ -226,14 +244,14 @@ async def list_task_files(task_id: str) -> Set[str]:
         names = {p.name for p in local.iterdir() if p.is_file()}
         if (local / "package").is_dir():
             names.add("package/")
-        return names
+        return names | _override_names(task_id)
     meta = await _remote_listing(task_id)
     if meta is None:
-        return set()
+        return _override_names(task_id)
     names = set(meta.get("files", {}).keys())
     if "package" in meta.get("dirs", []):
         names.add("package/")
-    return names
+    return names | _override_names(task_id)
 
 
 async def _remote_read(task_id: str, name: str, entry: dict) -> str:
@@ -270,6 +288,10 @@ async def read_task_file(task_id: str, name: str) -> str:
     _check_task_id(task_id)
     if not name or name in (".", "..") or "/" in name or "\\" in name:
         raise FileNotFoundError(name)
+    override = _override_dir(task_id) / name
+    if override.is_file():
+        async with aiofiles.open(override, encoding="utf-8", errors="replace") as f:
+            return await f.read()
     local = _local_task_dir(task_id)
     if local is not None:
         path = local / name
@@ -284,6 +306,183 @@ async def read_task_file(task_id: str, name: str) -> str:
     if not entry:
         raise FileNotFoundError(name)
     return await _remote_read(task_id, name, entry)
+
+
+async def list_task_file_info(task_id: str) -> List[dict]:
+    """Every file of a task's test-case folder: name, size, overridden."""
+    info: Dict[str, dict] = {}
+    local = _local_task_dir(task_id)
+    if local is not None:
+        for path in local.iterdir():
+            if path.is_file():
+                info[path.name] = {
+                    "name": path.name,
+                    "size": path.stat().st_size,
+                    "overridden": False,
+                }
+    else:
+        meta = await _remote_listing(task_id)
+        if meta is not None:
+            for name, entry in meta.get("files", {}).items():
+                info[name] = {
+                    "name": name,
+                    "size": int(entry.get("size") or 0),
+                    "overridden": False,
+                }
+    for name in _override_names(task_id):
+        path = _override_dir(task_id) / name
+        info[name] = {
+            "name": name,
+            "size": path.stat().st_size,
+            "overridden": True,
+        }
+    return [info[name] for name in sorted(info)]
+
+
+def clear_task_test_case_overrides(task_id: str) -> int:
+    """Discard every temp-workspace edit for one task."""
+    _check_task_id(task_id)
+    directory = _override_dir(task_id)
+    if not directory.is_dir():
+        return 0
+    removed = 0
+    for path in directory.iterdir():
+        if path.is_file():
+            path.unlink()
+            removed += 1
+    try:
+        directory.rmdir()
+    except OSError:
+        pass
+    return removed
+
+
+async def _commit_github(
+    task_id: str, changes: Dict[str, Union[str, bytes]], message: str
+) -> dict:
+    """Commit changed files into the test-cases repo in one atomic commit.
+
+    Uses the Git Data API (blob -> tree -> commit -> ref) so a batch edit
+    lands as a single commit instead of one per file.
+    """
+    repo = _github_repo()
+    if repo is None:
+        raise RuntimeError("TEST_CASES_GITHUB is not configured")
+    owner, repo_name = repo
+    token = current_app.config.get("GITHUB_TOKEN")
+    if not token:
+        raise RuntimeError("GITHUB_TOKEN is not configured")
+    base = f"{GITHUB_API}/repos/{owner}/{repo_name}"
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "User-Agent": "wykoj-frontend",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "Authorization": f"Bearer {token}",
+    }
+    session = current_app.session
+    branch = _ref()
+    if not branch:
+        resp = await session.get(base, headers=headers, timeout=ClientTimeout(total=30))
+        branch = (await resp.json()).get("default_branch") or "master"
+    resp = await session.get(
+        f"{base}/git/ref/heads/{branch}", headers=headers,
+        timeout=ClientTimeout(total=30),
+    )
+    head_sha = (await resp.json())["object"]["sha"]
+    resp = await session.get(
+        f"{base}/git/commits/{head_sha}", headers=headers,
+        timeout=ClientTimeout(total=30),
+    )
+    base_tree = (await resp.json())["tree"]["sha"]
+    entries = []
+    for name, content in changes.items():
+        data = content.encode("utf-8") if isinstance(content, str) else bytes(content)
+        resp = await session.post(
+            f"{base}/git/blobs", headers=headers,
+            json={"content": base64.b64encode(data).decode("ascii"), "encoding": "base64"},
+            timeout=ClientTimeout(total=60),
+        )
+        blob = await resp.json()
+        entries.append({
+            "path": f"{task_id}/{name}",
+            "mode": "100644",
+            "type": "blob",
+            "sha": blob["sha"],
+        })
+    resp = await session.post(
+        f"{base}/git/trees", headers=headers,
+        json={"base_tree": base_tree, "tree": entries},
+        timeout=ClientTimeout(total=60),
+    )
+    tree_sha = (await resp.json())["sha"]
+    resp = await session.post(
+        f"{base}/git/commits", headers=headers,
+        json={"message": message, "tree": tree_sha, "parents": [head_sha]},
+        timeout=ClientTimeout(total=60),
+    )
+    commit = await resp.json()
+    await session.patch(
+        f"{base}/git/refs/heads/{branch}", headers=headers,
+        json={"sha": commit["sha"], "force": False},
+        timeout=ClientTimeout(total=60),
+    )
+    return {
+        "sha": commit["sha"],
+        "branch": branch,
+        "url": f"https://github.com/{owner}/{repo_name}/commit/{commit['sha']}",
+    }
+
+
+async def save_test_case_changes(
+    task_id: str,
+    changes: Dict[str, Union[str, bytes]],
+    target: str = "temp",
+    message: str = "",
+) -> dict:
+    """Write edited test-case files to the temp workspace or commit them.
+
+    target="temp" keeps them in the temp workspace only (useful for
+    testing); target="commit" writes them into the GitHub repo (or the
+    local checkout when running with TEST_CASES_DIR on disk).
+    """
+    _check_task_id(task_id)
+    cleaned: Dict[str, Union[str, bytes]] = {}
+    for name, content in changes.items():
+        if not _valid_case_name(name):
+            raise ValueError(f"invalid test case file name: {name!r}")
+        cleaned[name] = content
+    if not cleaned:
+        return {"mode": target, "written": []}
+    local = _local_task_dir(task_id)
+    if local is not None:
+        for name, content in cleaned.items():
+            path = local / name
+            if isinstance(content, str):
+                path.write_text(content, encoding="utf-8")
+            else:
+                path.write_bytes(bytes(content))
+        invalidate_caches()
+        return {"mode": "local", "written": sorted(cleaned)}
+    if target == "commit":
+        result = await _commit_github(
+            task_id, cleaned, message.strip() or f"Update test cases for {task_id}"
+        )
+        for name in cleaned:
+            path = _override_dir(task_id) / name
+            if path.is_file():
+                path.unlink()
+        invalidate_caches()
+        return {"mode": "commit", "written": sorted(cleaned), **result}
+    directory = _override_dir(task_id)
+    directory.mkdir(parents=True, exist_ok=True)
+    for name, content in cleaned.items():
+        path = directory / name
+        if isinstance(content, str):
+            path.write_text(content, encoding="utf-8")
+        else:
+            path.write_bytes(bytes(content))
+    invalidate_caches()
+    return {"mode": "temp", "written": sorted(cleaned)}
 
 
 def _zip_folder(path: Path) -> bytes:

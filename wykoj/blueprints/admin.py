@@ -13,6 +13,10 @@ from tortoise.functions import Count
 
 from wykoj import bcrypt
 from wykoj.api import JudgeAPI
+from wykoj.api.test_cases import (
+    clear_task_test_case_overrides, list_task_file_info, read_task_file,
+    save_test_case_changes
+)
 from wykoj.blueprints.api.judge import recalculate_contest_task_points
 from wykoj.blueprints.utils.access import admin_only
 from wykoj.blueprints.utils.misc import get_page, remove_pfps, save_picture
@@ -146,6 +150,111 @@ async def task_page(task_id: str) -> Union[Response, str]:
     return await render_template(
         "admin/task.html", title=f"{task.task_id} - {task.title}", form=form, task=task
     )
+
+
+TEST_CASE_EDIT_MAX_BYTES = 200_000
+
+
+@admin.route("/task/<string:task_id>/testcases")
+@admin_only
+async def task_test_cases(task_id: str) -> str:
+    """Batch editor for the files of a task's test-case folder."""
+    task = await Task.filter(task_id__iexact=task_id).first()
+    if not task:
+        abort(404)
+
+    entries = await list_task_file_info(task.task_id)
+    for entry in entries:
+        entry["editable"] = False
+        entry["content"] = ""
+        name = entry["name"]
+        if name.endswith("/") or entry["size"] > TEST_CASE_EDIT_MAX_BYTES:
+            continue
+        try:
+            entry["content"] = await read_task_file(task.task_id, name)
+            entry["editable"] = True
+        except FileNotFoundError:
+            pass
+    return await render_template(
+        "admin/task_testcases.html",
+        title=f"{task.task_id} - Test Cases",
+        task=task,
+        files=entries,
+        max_edit_bytes=TEST_CASE_EDIT_MAX_BYTES,
+    )
+
+
+@admin.route("/task/<string:task_id>/testcases/save", methods=["POST"])
+@admin_only
+async def save_task_test_cases(task_id: str) -> Response:
+    task = await Task.filter(task_id__iexact=task_id).first()
+    if not task:
+        abort(404)
+
+    form = await request.form
+    target = form.get("target", "temp")
+    message = form.get("message", "")
+
+    changes = {}
+    for key, value in form.items():
+        if not key.startswith("content::"):
+            continue
+        name = key[len("content::"):]
+        text = value.replace("\r\n", "\n")
+        try:
+            current = await read_task_file(task.task_id, name)
+        except FileNotFoundError:
+            current = None
+        if current is not None and current.replace("\r\n", "\n") == text:
+            continue
+        changes[name] = text
+
+    files = await request.files
+    for field_name in files:
+        for storage in files.getlist(field_name):
+            filename = (storage.filename or "").replace("\\", "/").rsplit("/", 1)[-1]
+            if not filename:
+                continue
+            data = await storage.read()
+            if data is not None:
+                changes[filename] = data
+
+    if not changes:
+        await flash("No changes to save.", "warning")
+        return redirect(url_for("admin.task_test_cases", task_id=task.task_id))
+
+    try:
+        result = await save_test_case_changes(task.task_id, changes, target, message)
+    except Exception as exc:
+        await flash(f"Could not save test cases: {exc.__class__.__name__}: {exc}", "danger")
+        return redirect(url_for("admin.task_test_cases", task_id=task.task_id))
+
+    written = ", ".join(result.get("written", [])) or "-"
+    if result.get("mode") == "commit":
+        await flash(
+            f"Committed {len(result.get('written', []))} file(s) ({written}) to "
+            f"{result.get('branch')} ({str(result.get('sha', ''))[:10]}).",
+            "success",
+        )
+    elif result.get("mode") == "temp":
+        await flash(
+            f"Saved {len(result.get('written', []))} file(s) to the temp workspace: {written}",
+            "success",
+        )
+    else:
+        await flash(f"Saved {len(result.get('written', []))} file(s) to disk: {written}", "success")
+    return redirect(url_for("admin.task_test_cases", task_id=task.task_id))
+
+
+@admin.route("/task/<string:task_id>/testcases/discard", methods=["POST"])
+@admin_only
+async def discard_task_test_cases(task_id: str) -> Response:
+    task = await Task.filter(task_id__iexact=task_id).first()
+    if not task:
+        abort(404)
+    removed = clear_task_test_case_overrides(task.task_id)
+    await flash(f"Discarded {removed} temp test case file(s).", "success")
+    return redirect(url_for("admin.task_test_cases", task_id=task.task_id))
 
 
 @admin.route("/task/<string:task_id>/delete", methods=["POST"])

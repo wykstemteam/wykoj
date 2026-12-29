@@ -15,6 +15,9 @@
                 <a class="ms-1" href="{{ url_for('main.task.task_page', task_id=task.task_id) }}">
                     <i class="fas fa-sm fa-eye fa-black"></i>
                 </a>
+                <a class="ms-1" href="{{ url_for('admin.task_test_cases', task_id=task.task_id) }}" title="Edit test cases">
+                    <i class="fas fa-sm fa-folder-open fa-black"></i>
+                </a>
             {% endif %}
         </h2>
     </div>
@@ -141,6 +144,11 @@
             </fieldset>
             <div class="form-group mb-0">
                 {{ form.submit(class="btn btn-outline-primary") }}
+                {% if task %}
+                    <a class="btn btn-outline-secondary ms-1" href="{{ url_for('admin.task_test_cases', task_id=task.task_id) }}">
+                        <i class="fas fa-folder-open me-1"></i>Edit Test Cases
+                    </a>
+                {% endif %}
             </div>
         </form>
         {% if task %}
