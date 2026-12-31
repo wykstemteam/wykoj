@@ -5,93 +5,23 @@ import { reloadPage } from "./utils.js";
 $(() => {
     const submissionID = (location.pathname.match(/\/submission\/(\d+)/) || [])[1];
 
-    // Live judging progress over Server-Sent Events (polling fallback).
+    // Refresh the page while the submission is still pending.
     if (submissionID && $("#result").text() === "Pending") {
-        const progressBar = document.getElementById("judge-progress-bar");
-        const progressText = document.getElementById("judge-progress-text");
-
-        // Smooth animation state: the displayed count eases toward the real one,
-        // and the bar creeps forward slowly when no updates arrive for a while.
-        const anim = {
-            done: 0, total: 0, hasData: false, lastDataAt: 0,
-            shownPct: 0, shownDone: 0,
-        };
-
-        const applyProgress = (progress) => {
-            if (!progress) return;
-            anim.done = Number(progress.done) || 0;
-            anim.total = Number(progress.total) || 0;
-            anim.hasData = true;
-            anim.lastDataAt = performance.now();
-        };
-
-        const tick = (now) => {
-            if (anim.hasData) {
-                // Ease the displayed test-case count toward the real value.
-                anim.shownDone += (anim.done - anim.shownDone) * 0.15;
-                if (Math.abs(anim.done - anim.shownDone) < 0.01) anim.shownDone = anim.done;
-
-                // Without a total (an older judge only sends a count, or no
-                // progress at all) keep the bar in its indeterminate state.
-                let pct = anim.total > 0
-                    ? (anim.shownDone / anim.total) * 100
-                    : 100;
-
-                // No update for a while: creep slowly so the bar still moves.
-                if (anim.total > 0 && now - anim.lastDataAt > 700) {
-                    pct = Math.min(95, Math.max(pct, anim.shownPct) + 0.04);
-                }
-                anim.shownPct = pct;
-
-                if (progressBar) progressBar.style.width = `${pct.toFixed(2)}%`;
-                if (progressText) {
-                    progressText.textContent = anim.total > 0
-                        ? `Judging: ${Math.round(anim.shownDone)} / ${anim.total} test cases`
-                        : `Judging: ${Math.round(anim.shownDone)} test case(s)`;
-                }
+        async function updateVerdict() {
+            let resp = await fetch(`/api/submission/${submissionID}`);
+            let data = await resp.json();
+            if (data.verdict !== "pe") {
+                reloadPage();
+                return;
             }
-            requestAnimationFrame(tick);
-        };
-        requestAnimationFrame(tick);
-
-        const startPolling = () => {
-            async function updateVerdict() {
-                let resp = await fetch(`/api/submission/${submissionID}`);
-                let data = await resp.json();
-                if (data.verdict !== "pe") {
-                    reloadPage();
-                    return;
-                }
-                // Stop polling once the submission is more than 5 minutes old
-                if (Date.now() - data.timestamp * 1000 > 5 * 60 * 1000) {
-                    return;
-                }
-                setTimeout(updateVerdict, 1000);
+            // Stop polling once the submission is more than 5 minutes old
+            if (Date.now() - data.timestamp * 1000 > 5 * 60 * 1000) {
+                return;
             }
             setTimeout(updateVerdict, 1000);
-        };
-
-        if (window.EventSource) {
-            const source = new EventSource(`/submission/${submissionID}/events`);
-            source.onmessage = (event) => {
-                try {
-                    const data = JSON.parse(event.data);
-                    applyProgress(data.progress);
-                    if (data.verdict && data.verdict !== "pe") {
-                        source.close();
-                        reloadPage();
-                    }
-                } catch (err) { /* ignore malformed event */ }
-            };
-            source.onerror = () => {
-                if (source.readyState === EventSource.CLOSED) {
-                    startPolling();
-                }
-            };
-            window.addEventListener("beforeunload", () => source.close());
-        } else {
-            startPolling();
         }
+
+        setTimeout(updateVerdict, 1000);
     }
 
     // Copy the whole source code to the clipboard.

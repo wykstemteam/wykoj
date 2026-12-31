@@ -257,7 +257,6 @@ class Submission(Model):
     language = fields.CharField(30)
     source_code = fields.TextField()
     verdict = fields.CharField(5, default="pe")
-    judge_progress = fields.TextField(null=True)  # JSON while judging: {done,total,stage}
     score = fields.DecimalField(max_digits=6, decimal_places=3, default=0)
     _subtask_scores = fields.TextField(null=True)
     time_used = fields.DecimalField(max_digits=5, decimal_places=3, null=True)  # s

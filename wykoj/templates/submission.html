@@ -64,18 +64,6 @@
         </div>
     </div>
 </div>
-{% if submission.verdict == "pe" %}
-<div class="row">
-    <div class="col mb-2">
-        <div class="progress" style="height: 8px;">
-            {# Full-width animated stripes until the judge reports a number: works with a judge that never reports #}
-            <div class="progress-bar progress-bar-striped progress-bar-animated" id="judge-progress-bar"
-                 role="progressbar" aria-valuemin="0" aria-valuemax="100" style="width: 100%"></div>
-        </div>
-        <small class="text-muted" id="judge-progress-text">Judging...</small>
-    </div>
-</div>
-{% endif %}
 {% if submission.verdict not in ("pe", "ce", "se") %}
     <div class="row">
         <div class="col mb-3 anchor-target" id="results">

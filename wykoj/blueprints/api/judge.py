@@ -1,5 +1,4 @@
 import asyncio
-import json
 import logging
 import traceback
 from datetime import datetime
@@ -24,24 +23,6 @@ class JudgeSystemError(Exception):
     """Raised when judging a submission fails."""
 
 
-@judge_api_blueprint.route("/submission/<int:submission_id>/progress", methods=["POST"])
-@backend_only
-async def report_submission_progress(submission_id: int) -> Response:
-    """Progress callback from the judge backend while judging."""
-    submission = await Submission.filter(id=submission_id).first()
-    if not submission:
-        abort(404)
-    data = await request.json
-    payload = {
-        "done": int(data.get("done") or 0),
-        "total": data.get("total"),
-        "stage": str(data.get("stage") or "judging"),
-    }
-    submission.judge_progress = json.dumps(payload)
-    await submission.save(update_fields=["judge_progress"])
-    return jsonify(success=True)
-
-
 @judge_api_blueprint.route("/submission/<int:submission_id>/report", methods=["POST"])
 @backend_only
 async def report_submission_result(submission_id: int) -> Response:
@@ -53,7 +34,6 @@ async def report_submission_result(submission_id: int) -> Response:
     if not submission:
         abort(404)
 
-    submission.judge_progress = None
     try:
         config = await TestCaseAPI.get_config(submission.task.task_id)
         data = await request.json

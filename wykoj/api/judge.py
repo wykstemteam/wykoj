@@ -92,9 +92,9 @@ class JudgeAPI:
                 current_app.config["JUDGE_HOST"] + "/judge",
                 json=body,
                 headers={"X-Auth-Token": current_app.secret_key},
-                # The judge may work inline (serverless): wait for the verdict
-                # instead of timing out after the session's default 5 s.
-                timeout=ClientTimeout(total=280)
+                # Judging (including an inline/serverless judge) finishes
+                # within a minute; leave headroom over the session default 5 s.
+                timeout=ClientTimeout(total=90)
             )
         except Exception as e:
             logger.error(
