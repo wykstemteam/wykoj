@@ -86,5 +86,5 @@
 {% endblock %}
 
 {% block scripts %}
-    <script src="{{ url_for('static', filename='js/contestresults.js') }}" type="module"></script>
+    <script src="{{ url_for('static', filename='js/contestresults.js', v=asset_version) }}" type="module"></script>
 {% endblock %}

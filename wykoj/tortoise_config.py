@@ -1,9 +1,6 @@
-import ujson as json
+from wykoj.config import load_config
 
-with open("config.json") as f:
-    config = json.load(f)
-
-DB_URI = config["DB_URI"]
+DB_URI = load_config()["DB_URI"]
 
 TORTOISE_CONFIG = {
     "connections": {

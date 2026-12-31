@@ -3,6 +3,10 @@
 {% block task_content %}
 <div class="row">
     <div class="col">
+        <div id="draft-notice" class="mb-2" style="display: none;">
+            <i class="fas fa-history me-1"></i> Unsent draft restored from your last visit.
+            <button type="button" class="btn btn-sm btn-outline-secondary ms-2" id="discard-draft">Discard draft</button>
+        </div>
         {% if task.is_interactive %}
             <div class="card border-info mb-3">
                 <div class="card-header">Note: Interactive Task</div>

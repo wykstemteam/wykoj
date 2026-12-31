@@ -1,0 +1,47 @@
+/* UI conveniences - loaded after style.min.css */
+
+html {
+    scroll-behavior: smooth;
+}
+
+/* Keep anchor targets clear of the fixed navigation bar. */
+.anchor-target {
+    scroll-margin-top: 80px;
+}
+
+/* Keyboard/screen-reader skip link that only appears on focus. */
+.skip-link {
+    position: absolute;
+    left: -9999px;
+    top: 0;
+    z-index: 1080;
+    padding: 0.35rem 0.75rem;
+    background: #fff;
+    border: 1px solid #adb5bd;
+    border-radius: 0.25rem;
+}
+.skip-link:focus {
+    left: 0.5rem;
+    top: 0.5rem;
+}
+
+/* Floating back-to-top button. */
+#back-to-top {
+    position: fixed;
+    right: 1.25rem;
+    bottom: 1.25rem;
+    z-index: 1050;
+    display: none;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+}
+#back-to-top.show {
+    display: block;
+}
+
+/* Submit-page draft notice. */
+#draft-notice {
+    padding: 0.4rem 0.75rem;
+    border: 1px solid #ffecb5;
+    background: #fff3cd;
+    border-radius: 0.25rem;
+}

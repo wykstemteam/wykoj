@@ -78,6 +78,11 @@ def get_page() -> int:
 
 async def save_picture(profile_pic: FileStorage) -> Tuple[str, str]:
     """Save user profile picture locally inside static/profile_pics/."""
+    pictures_dir = os.path.join(current_app.root_path, "static", "profile_pics")
+    if not os.access(pictures_dir, os.W_OK):
+        # Serverless deployments (Vercel) have a read-only filesystem.
+        raise OSError("profile picture storage is not writable on this deployment")
+
     filename = token_hex(8)
     _, ext = os.path.splitext(profile_pic.filename)
     if ext == ".jpeg":
@@ -90,22 +95,20 @@ async def save_picture(profile_pic: FileStorage) -> Tuple[str, str]:
         im = Image.open(profile_pic)
         im = im.convert("RGB")
         im_40 = im.resize((40, 40))
-        im_40.save(os.path.join(current_app.root_path, "static", "profile_pics", fn_40), quality=95)
+        os.makedirs(pictures_dir, exist_ok=True)
+        im_40.save(os.path.join(pictures_dir, fn_40), quality=95)
         im_160 = im.resize((160, 160))
-        im_160.save(
-            os.path.join(current_app.root_path, "static", "profile_pics", fn_160), quality=95
-        )
+        im_160.save(os.path.join(pictures_dir, fn_160), quality=95)
 
     await _save_picture()
     return fn_40, fn_160
 
 
 async def remove_pfps(old_fn_40: str, old_fn_160: str) -> None:
-    await asyncio.gather(
-        aiofiles.os.remove(
-            os.path.join(current_app.root_path, "static", "profile_pics", old_fn_40)
-        ),
-        aiofiles.os.remove(
-            os.path.join(current_app.root_path, "static", "profile_pics", old_fn_160)
-        )
-    )
+    pictures_dir = os.path.join(current_app.root_path, "static", "profile_pics")
+    for name in (old_fn_40, old_fn_160):
+        try:
+            await aiofiles.os.remove(os.path.join(pictures_dir, name))
+        except OSError:
+            # Missing files (e.g. read-only / serverless deployments) are fine.
+            pass

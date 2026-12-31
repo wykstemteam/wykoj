@@ -1,4 +1,5 @@
 import asyncio
+import re
 from typing import List, Union
 
 from pytz import utc
@@ -13,6 +14,10 @@ from tortoise.functions import Count
 
 from wykoj import bcrypt
 from wykoj.api import JudgeAPI
+from wykoj.api.test_cases import (
+    clear_task_test_case_overrides, list_task_file_info, read_task_file,
+    save_test_case_changes
+)
 from wykoj.blueprints.api.judge import recalculate_contest_task_points
 from wykoj.blueprints.utils.access import admin_only
 from wykoj.blueprints.utils.misc import get_page, remove_pfps, save_picture
@@ -148,6 +153,164 @@ async def task_page(task_id: str) -> Union[Response, str]:
     )
 
 
+TEST_CASE_EDIT_MAX_BYTES = 200_000
+
+
+@admin.route("/task/<string:task_id>/testcases")
+@admin_only
+async def task_test_cases(task_id: str) -> str:
+    """Batch editor for the files of a task's test-case folder."""
+    task = await Task.filter(task_id__iexact=task_id).first()
+    if not task:
+        abort(404)
+
+    entries = await list_task_file_info(task.task_id)
+    for entry in entries:
+        entry["editable"] = False
+        entry["content"] = ""
+    sem = asyncio.Semaphore(8)
+
+    async def _fill(entry: dict) -> None:
+        name = entry["name"]
+        if name.endswith("/") or entry["size"] > TEST_CASE_EDIT_MAX_BYTES:
+            return
+        async with sem:
+            try:
+                entry["content"] = await read_task_file(task.task_id, name)
+                entry["editable"] = True
+            except FileNotFoundError:
+                pass
+
+    await asyncio.gather(*(_fill(entry) for entry in entries))
+
+    # Group N.M.in / N.M.out / N.M.txt as one test case (accordion per case).
+    suffix_rank = {"in": 0, "out": 1, "txt": 2}
+    buckets = {}
+    other_files = []
+    for entry in entries:
+        match = re.match(r"^(\d+)\.(\d+)\.(in|out|txt)$", entry["name"])
+        if match:
+            buckets.setdefault((int(match.group(1)), int(match.group(2))), []).append(entry)
+        else:
+            other_files.append(entry)
+    case_groups = []
+    for key in sorted(buckets):
+        case_files = sorted(
+            buckets[key], key=lambda e: suffix_rank.get(e["name"].rsplit(".", 1)[-1], 9)
+        )
+        summary = " · ".join(
+            f"{f['name'].rsplit('.', 1)[-1]} {f['size']} B" for f in case_files
+        )
+        case_groups.append({
+            "key": f"{key[0]}.{key[1]}",
+            "files": case_files,
+            "summary": summary,
+        })
+    return await render_template(
+        "admin/task_testcases.html",
+        title=f"{task.task_id} - Test Cases",
+        task=task,
+        files=entries,
+        case_groups=case_groups,
+        other_files=other_files,
+        max_edit_bytes=TEST_CASE_EDIT_MAX_BYTES,
+    )
+
+
+@admin.route("/task/<string:task_id>/testcases/save", methods=["POST"])
+@admin_only
+async def save_task_test_cases(task_id: str) -> Response:
+    task = await Task.filter(task_id__iexact=task_id).first()
+    if not task:
+        abort(404)
+
+    form = await request.form
+    target = form.get("target", "temp")
+    message = form.get("message", "")
+
+    changes = {}
+    content_fields = {
+        key[len("content::"):]: value
+        for key, value in form.items()
+        if key.startswith("content::")
+    }
+    deletions = {
+        key[len("delete::"):] for key in form if key.startswith("delete::")
+    }
+    sem = asyncio.Semaphore(8)
+
+    async def _diff(name: str, value: str) -> None:
+        if name in deletions:
+            return
+        text = value.replace("\r\n", "\n")
+        async with sem:
+            try:
+                current = await read_task_file(task.task_id, name)
+            except FileNotFoundError:
+                current = None
+        if current is not None and current.replace("\r\n", "\n") == text:
+            return
+        changes[name] = text
+
+    await asyncio.gather(*(_diff(name, value) for name, value in content_fields.items()))
+
+    files = await request.files
+    for field_name in files:
+        for storage in files.getlist(field_name):
+            filename = (storage.filename or "").replace("\\", "/").rsplit("/", 1)[-1]
+            if not filename:
+                continue
+            data = storage.read()
+            if data is not None:
+                changes[filename] = data
+
+    if not changes and not deletions:
+        await flash("No changes to save.", "warning")
+        return redirect(url_for("admin.task_test_cases", task_id=task.task_id))
+
+    try:
+        result = await save_test_case_changes(
+            task.task_id, changes, target, message, deletions=deletions
+        )
+    except Exception as exc:
+        await flash(f"Could not save test cases: {exc.__class__.__name__}: {exc}", "danger")
+        return redirect(url_for("admin.task_test_cases", task_id=task.task_id))
+
+    written = ", ".join(result.get("written", [])) or "-"
+    deleted = ", ".join(result.get("deleted", [])) or "-"
+    if result.get("mode") == "commit":
+        await flash(
+            f"Committed {len(result.get('written', []))} file(s) ({written}), "
+            f"deleted {len(result.get('deleted', []))} ({deleted}) to "
+            f"{result.get('branch')} ({str(result.get('sha', ''))[:10]}).",
+            "success",
+        )
+    elif result.get("mode") == "temp":
+        await flash(
+            f"Saved {len(result.get('written', []))} file(s) to the temp workspace: {written}; "
+            f"deleted {len(result.get('deleted', []))}: {deleted}",
+            "success",
+        )
+    else:
+        await flash(
+            f"Saved {len(result.get('written', []))} file(s) to disk: {written}; "
+            f"deleted {len(result.get('deleted', []))}: {deleted}",
+            "success",
+        )
+    return redirect(url_for("admin.task_test_cases", task_id=task.task_id))
+
+
+@admin.route("/task/<string:task_id>/testcases/discard", methods=["POST"])
+@admin_only
+async def discard_task_test_cases(task_id: str) -> Response:
+    task = await Task.filter(task_id__iexact=task_id).first()
+    if not task:
+        abort(404)
+    removed = clear_task_test_case_overrides(task.task_id)
+    await flash(f"Discarded {removed} temp test case file(s).", "success")
+    return redirect(url_for("admin.task_test_cases", task_id=task.task_id))
+
+
 @admin.route("/task/<string:task_id>/delete", methods=["POST"])
 @admin_only
 async def delete_task(task_id: str) -> Response:
@@ -218,8 +381,11 @@ async def user_page(username: str) -> Union[Response, str]:
         if user_form.profile_pic.data:
             try:
                 fn_40, fn_160 = await save_picture(user_form.profile_pic.data)
-            except Exception:
-                pass
+            except Exception as e:
+                await flash(
+                    f"Profile picture upload is unavailable on this deployment ({e}).",
+                    "danger",
+                )
         old_fn_40, old_fn_160 = user.img_40, user.img_160
 
         user.username = user_form.username.data

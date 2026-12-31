@@ -1,0 +1,122 @@
+{% extends "admin/layout.html" %}
+
+{% macro file_block(f) %}
+<div class="card mb-2">
+    <div class="card-header py-1 d-flex align-items-center">
+        <code class="me-2">{{ f.name }}</code>
+        <small class="text-muted me-2">{{ f.size }} B</small>
+        {% if f.overridden %}<span class="badge bg-warning text-dark me-2">temp workspace</span>{% endif %}
+        <label class="form-check mb-0 ms-auto text-danger" title="Delete this file on save">
+            <input class="form-check-input me-1" type="checkbox" name="delete::{{ f.name }}"> Delete
+        </label>
+    </div>
+    <div class="card-body py-2">
+        {% if f.editable %}
+            <textarea class="form-control form-control-sm" name="content::{{ f.name }}" rows="4" spellcheck="false">
+{{ f.content }}</textarea>
+        {% else %}
+            <div class="text-muted">File too large to edit in the browser ({{ f.size }} bytes). Upload a replacement below if needed.</div>
+        {% endif %}
+    </div>
+</div>
+{% endmacro %}
+
+{% block content %}
+<div class="row">
+    <div class="col border-bottom mb-2">
+        <h2 class="mb-0">
+            Test Cases — {{ task.task_id }} <small class="text-muted">{{ task.title }}</small>
+            <a class="btn btn-sm btn-outline-secondary ms-2" href="{{ url_for('admin.task_page', task_id=task.task_id) }}">Back to task</a>
+            <a class="btn btn-sm btn-outline-secondary ms-1" href="{{ url_for('main.task.task_page', task_id=task.task_id) }}">View task</a>
+        </h2>
+    </div>
+</div>
+
+{% if not files %}
+<div class="alert alert-info">No test cases found for this task yet. Upload files below to create them.</div>
+{% endif %}
+
+<form method="POST" action="{{ url_for('admin.save_task_test_cases', task_id=task.task_id) }}" enctype="multipart/form-data">
+    <div class="mb-2">
+        <small class="text-muted">
+            Edit the files below and/or upload replacements. <strong>Save to temp workspace</strong>
+            keeps the change local for testing; <strong>Commit to GitHub</strong> writes them
+            into the test-case repository in one commit. Tick <strong>Delete</strong> on a file to remove it.
+        </small>
+    </div>
+
+    {% if case_groups %}
+    <div class="accordion mb-3" id="testcase-accordion">
+        {% for g in case_groups %}
+        <div class="accordion-item">
+            <h2 class="accordion-header" id="tc-heading-{{ loop.index }}">
+                <button class="accordion-button collapsed" type="button" data-bs-toggle="collapse"
+                        data-bs-target="#tc-collapse-{{ loop.index }}" aria-expanded="false"
+                        aria-controls="tc-collapse-{{ loop.index }}">
+                    <strong>Test case {{ g.key }}</strong>
+                    <small class="text-muted ms-2">{{ g.summary }}</small>
+                </button>
+            </h2>
+            <div id="tc-collapse-{{ loop.index }}" class="accordion-collapse collapse"
+                 aria-labelledby="tc-heading-{{ loop.index }}" data-bs-parent="#testcase-accordion">
+                <div class="accordion-body">
+                    {% for f in g.files %}{{ file_block(f) }}{% endfor %}
+                </div>
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+    {% endif %}
+
+    {% if other_files %}
+    <h4>Other files</h4>
+    <div class="accordion mb-3" id="other-accordion">
+        {% for f in other_files %}
+        <div class="accordion-item">
+            <h2 class="accordion-header" id="other-heading-{{ loop.index }}">
+                <button class="accordion-button collapsed" type="button" data-bs-toggle="collapse"
+                        data-bs-target="#other-collapse-{{ loop.index }}" aria-expanded="false"
+                        aria-controls="other-collapse-{{ loop.index }}">
+                    <code>{{ f.name }}</code>
+                    <small class="text-muted ms-2">{{ f.size }} B</small>
+                    {% if f.overridden %}<span class="badge bg-warning text-dark ms-2">temp workspace</span>{% endif %}
+                </button>
+            </h2>
+            <div id="other-collapse-{{ loop.index }}" class="accordion-collapse collapse"
+                 aria-labelledby="other-heading-{{ loop.index }}" data-bs-parent="#other-accordion">
+                <div class="accordion-body">
+                    {% if f.editable %}
+                        <textarea class="form-control form-control-sm" name="content::{{ f.name }}" rows="4" spellcheck="false">
+{{ f.content }}</textarea>
+                    {% else %}
+                        <div class="text-muted">File too large to edit in the browser ({{ f.size }} bytes).</div>
+                    {% endif %}
+                    <label class="form-check mt-2 text-danger" title="Delete this file on save">
+                        <input class="form-check-input me-1" type="checkbox" name="delete::{{ f.name }}"> Delete this file
+                    </label>
+                </div>
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+    {% endif %}
+
+    <div class="mb-2">
+        <label for="testcase-upload" class="form-label">Upload files (multiple; same name replaces)</label>
+        <input id="testcase-upload" class="form-control" type="file" name="upload" multiple>
+    </div>
+    <div class="mb-2">
+        <label for="commit-message" class="form-label">Commit message (for Commit to GitHub)</label>
+        <input id="commit-message" class="form-control" type="text" name="message"
+               placeholder="Update test cases for {{ task.task_id }}">
+    </div>
+    <div class="btn-group mb-2">
+        <button type="submit" name="target" value="temp" class="btn btn-outline-primary">Save to temp workspace</button>
+        <button type="submit" name="target" value="commit" class="btn btn-outline-success">Commit to GitHub</button>
+    </div>
+</form>
+
+<form method="POST" action="{{ url_for('admin.discard_task_test_cases', task_id=task.task_id) }}" class="mb-3">
+    <button type="submit" class="btn btn-sm btn-outline-danger">Discard temp workspace changes</button>
+</form>
+{% endblock %}

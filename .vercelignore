@@ -1,0 +1,10 @@
+.venv
+.venv312
+.git
+.env
+.env.local
+**/__pycache__
+*.pyc
+*.log
+node_modules
+test_cases
